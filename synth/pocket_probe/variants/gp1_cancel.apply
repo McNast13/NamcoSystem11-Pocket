@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""GP1(01) cancels a half-received GPU command (port of the System 12 core's t3_gp1cancel.apply, NamcoSystem12 a8e87d4,
+tested there on the Pocket 2026-11-20).
+
+On the gpuType1 = 0 path (not Tekken 1 / older Tekken 2, not the light-gun games: gun_gp1_soft.apply), GP1(01) empties
+the command FIFO but resets only the VRAM transfer units (upstream PSX_MiSTer: "todo: must reset drawing units to
+idle?"). The core's GPU is slower than the real one, so a game that resets the GPU (PsyQ ResetGraph: CHCR2 = 0x401,
+GP1(02), GP1(01)) while a heavy frame is still being drawn can cut a command in half. gpu_poly/line/rect/fill/copy then
+waits forever for parameter words that never come, GPUSTAT bit 26 stays 0, and the game waits for bit 26 before it
+sends anything: both wait, picture and sound freeze (System 12: Tekken 3 after 2-90 min of attract).
+
+Hardware docs: GP1(01) resets the command buffer and cancels an incomplete command. Here: after a destructive GP1(01),
+if a drawing unit asks for FIFO words while the FIFO is empty and nothing has been written since the clear, the unit is
+returned to idle and the GPU reports ready. Drawing that already has all its words is not cut.
+Release build, no cancel counter (System 12's t3_cancels port is probe-only). Must run after gun_gp1_soft.apply.
+"""
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]) / "rtl"
+f = root / "gpu.vhd"
+t = f.read_text()
+
+
+def sub1(old, new):
+    global t
+    assert t.count(old) == 1, "not found once: " + old[:70]
+    t = t.replace(old, new)
+
+
+sub1("   signal drawer_reset              : std_logic := '0';\n",
+     "   signal drawer_reset              : std_logic := '0';\n"
+     "   signal gp1_clear                 : std_logic := '0';   -- gp1_cancel.apply: destructive GP1(01) seen (clk1x pulse)\n"
+     "   signal cancel_armed              : std_logic := '0';\n"
+     "   signal cmd_cancel                : std_logic := '0';\n")
+sub1("         drawer_reset  <= '0';\n",
+     "         drawer_reset  <= '0';\n         gp1_clear     <= '0';\n")
+sub1("""                        if (gpuType1 = '0' and gp1ClearSoft = '0') then
+                           fifoIn_reset <= '1';
+                           drawer_reset <= '1';
+                        end if;""",
+     """                        if (gpuType1 = '0' and gp1ClearSoft = '0') then
+                           fifoIn_reset <= '1';
+                           drawer_reset <= '1';
+                           gp1_clear    <= '1';   -- gp1_cancel.apply
+                        end if;""")
+sub1("""            if (proc_done = '1') then
+-- synthesis translate_off
+               export_gobj          <= export_gobj + 1;
+-- synthesis translate_on
+               proc_idle            <= '1';
+               GPUSTAT_ReadyRecCmd  <= '1';
+            end if;
+""", """            if (proc_done = '1') then
+-- synthesis translate_off
+               export_gobj          <= export_gobj + 1;
+-- synthesis translate_on
+               proc_idle            <= '1';
+               GPUSTAT_ReadyRecCmd  <= '1';
+            end if;
+
+            -- gp1_cancel.apply: a unit still asking for parameter words after GP1(01) emptied the FIFO, with
+            -- nothing written since, gets no more words: cancel the command (back to idle, GPU ready)
+            cmd_cancel <= '0';
+            if (gp1_clear = '1') then
+               cancel_armed <= '1';
+            elsif (fifoIn_Wr = '1') then
+               cancel_armed <= '0';
+            end if;
+            if (cancel_armed = '1' and gp1_clear = '0' and fifoIn_Wr = '0' and cmd_cancel = '0' and
+                proc_requestFifo = '1' and fifoIn_Empty = '1' and fifoIn_Valid = '0') then
+               cmd_cancel          <= '1';
+               cancel_armed        <= '0';
+               proc_idle           <= '1';
+               GPUSTAT_ReadyRecCmd <= '1';
+            end if;
+""")
+
+# the drawing units that take parameter words from the FIFO also reset on a cancel
+for unit in ("gpu_fillVram", "gpu_vram2vram", "gpu_line", "gpu_rect", "gpu_poly"):
+    m = re.search(r"   igpu_%s : entity work\.%s\n.*?(      reset                => softreset or SS_reset)" % (unit[4:], unit),
+                  t, flags=re.S)
+    assert m, "reset of " + unit + " not found"
+    t = t[:m.start(1)] + "      reset                => softreset or SS_reset or cmd_cancel" + t[m.end(1):]
+f.write_text(t)
+print("gpu: GP1(01) cancels a half-received drawing command (gpuType1 = 0, non-gun games)")

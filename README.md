@@ -3,11 +3,11 @@
 Port of [SYSTEM11_MiSTer](https://github.com/XelaNotPu/SYSTEM11_MiSTer) (itself derived from
 [PSX_MiSTer](https://github.com/MiSTer-devel/PSX_MiSTer)) to the Analogue Pocket.
 
-**Status:** beta. Latest release: [v0.3.0](https://github.com/McNast13/NamcoSystem11-Pocket/releases/latest).
+**Status:** 1.0. Latest release: [v1.0.0](https://github.com/McNast13/NamcoSystem11-Pocket/releases/latest).
 Every game has been tested as working on a real Pocket: Tekken, Tekken 2, Soul Edge, Prime Goal EX, Pocket Racer, Kosodate Quiz
 My Angel 3, Dancing Eyes, Xevious 3D/G, Dunk Mania, Star Sweep, Point Blank 2 and Gunbarl, plus alternative versions of Tekken,
 Tekken 2 and Point Blank 2. The design uses about 99% of
-the FPGA (18,221 / 18,480 ALMs): game builds leave out the bring-up diagnostic screen and its debug signals (`S11_NO_DIAG`), which freed
+the FPGA (18,164 / 18,480 ALMs): game builds leave out the bring-up diagnostic screen and its debug signals (`S11_NO_DIAG`), which freed
 360 ALMs and removes the "Diagnostic screen" entry from the core's settings (from v0.1.3). See [docs/SHELL.md](docs/SHELL.md) for the architecture and the full bring-up log, and
 [docs/BASELINE.md](docs/BASELINE.md) for the measurements.
 
